@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Pouls — BPM</title>
+<meta name="description" content="Détecteur de BPM par micro et tap tempo.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Pouls">
+<meta name="theme-color" content="#0d1117" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#eef1f5" media="(prefers-color-scheme: light)">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d1117'/%3E%3Cpath d='M8 34h12l5-14 8 26 6-18 4 6h13' fill='none' stroke='%23ff8a3d' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap">
+<style>
+/* Instrument de mesure : un écran, affichage géant en haut, commandes en bas, accent orange "LED". */
+:root {
+  --bg: #eef1f5; --panel: #ffffff; --line: #d5dbe3; --fg: #10151c; --muted: #5c6878;
+  --accent: #e8590c; --accent-soft: rgba(232, 89, 12, .14); --ok: #1f8a4c;
+  --display: "Big Shoulders Display", "Arial Narrow", Impact, sans-serif;
+  --body: "Inter", -apple-system, system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0d1117; --panel: #161c25; --line: #263040; --fg: #e9eef5; --muted: #8592a6;
+    --accent: #ff8a3d; --accent-soft: rgba(255, 138, 61, .16); --ok: #4cc57f; color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+[hidden] { display: none !important; }
+#bpm .off { opacity: .12; }
+body {
+  background: var(--bg); color: var(--fg); font: 15px/1.4 var(--body);
+  -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none;
+  overscroll-behavior: none;
+}
+.app {
+  min-height: 100%; display: flex; flex-direction: column; gap: 14px; max-width: 560px; margin: 0 auto;
+  padding-top: max(14px, env(safe-area-inset-top)); padding-bottom: max(16px, env(safe-area-inset-bottom));
+  padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right));
+}
+header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.brand { font: 800 22px/1 var(--display); letter-spacing: .06em; text-transform: uppercase; }
+.brand span { color: var(--accent); }
+.seg { display: flex; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 3px; }
+.seg button { border: 0; background: none; color: var(--muted); font: 600 14px var(--body); padding: 7px 16px; border-radius: 7px; cursor: pointer; }
+.seg button[aria-selected="true"] { background: var(--fg); color: var(--bg); }
+
+.readout { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 16px 18px 14px; position: relative; overflow: hidden; }
+.readout::after { content: ""; position: absolute; inset: 0; background: var(--accent-soft); opacity: 0; pointer-events: none; transition: opacity .25s ease-out; }
+.readout.flash::after { opacity: 1; transition: none; }
+.row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.label { font: 500 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.big { display: flex; align-items: baseline; gap: 8px; margin: 2px 0 4px; }
+#bpm { font: 800 clamp(88px, 30vw, 150px)/.9 var(--display); font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+#bpm .dec { color: var(--muted); }
+.unit { font: 700 26px var(--display); color: var(--accent); letter-spacing: .08em; }
+#status { font-size: 13px; color: var(--muted); min-height: 1.4em; }
+#status.ok { color: var(--ok); }
+.beats { display: flex; gap: 8px; margin-top: 10px; }
+.beats i { flex: 1; height: 8px; border-radius: 4px; background: var(--line); transition: background .18s; }
+.beats i.on { background: var(--accent); transition: none; }
+.meter { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; margin-top: 10px; }
+.meter b { display: block; height: 100%; width: 0; background: var(--fg); opacity: .55; }
+.conf { display: flex; align-items: center; gap: 8px; font: 500 11px var(--mono); color: var(--muted); }
+.conf .bar { width: 64px; height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; }
+.conf .bar b { display: block; height: 100%; width: 0; background: var(--accent); }
+
+.panel { display: flex; flex-direction: column; gap: 12px; flex: 1; }
+canvas { width: 100%; height: 84px; display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip, .btn { border: 1px solid var(--line); background: var(--panel); color: var(--fg); font: 600 13px var(--body); padding: 9px 12px; border-radius: 9px; cursor: pointer; }
+.chip[aria-pressed="true"] { border-color: var(--fg); background: var(--fg); color: var(--bg); }
+.tools { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+.primary { border: 0; background: var(--accent); color: #fff; font: 700 18px var(--body); padding: 18px; border-radius: 14px; cursor: pointer; width: 100%; }
+.primary.stop { background: var(--fg); color: var(--bg); }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button:active { transform: scale(.98); }
+.hint { font-size: 12.5px; color: var(--muted); }
+.err { color: var(--accent); font-size: 13.5px; }
+
+#pad {
+  flex: 1; min-height: 240px; border-radius: 20px; border: 2px dashed var(--line); background: var(--panel);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  touch-action: none; cursor: pointer; position: relative; overflow: hidden;
+}
+#pad strong { font: 800 34px var(--display); letter-spacing: .08em; text-transform: uppercase; }
+#pad.hit { background: var(--accent-soft); border-color: var(--accent); }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.stat { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+.stat div:last-child { font: 500 17px var(--mono); font-variant-numeric: tabular-nums; margin-top: 2px; }
+@media (prefers-reduced-motion: reduce) { .readout::after, .beats i { transition: none; } button:active { transform: none; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand">Pou<span>l</span>s</div>
+    <div class="seg" role="tablist">
+      <button id="tabMic" role="tab" aria-selected="true">Micro</button>
+      <button id="tabTap" role="tab" aria-selected="false">Tap</button>
+    </div>
+  </header>
+
+  <section class="readout" id="readout" aria-live="polite">
+    <div class="row">
+      <span class="label" id="srcLabel">Micro · tempo détecté</span>
+      <span class="conf" id="confWrap" hidden><span id="confTxt">fiabilité</span><span class="bar"><b id="confBar"></b></span></span>
+    </div>
+    <div class="big"><span id="bpm"><span class="off">000.0</span></span><span class="unit">BPM</span></div>
+    <div id="status">Appuie sur « Écouter » et approche le téléphone de la musique.</div>
+    <div class="beats" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+  </section>
+
+  <!-- MODE MICRO -->
+  <section class="panel" id="micPanel">
+    <canvas id="scope" aria-label="Courbe des attaques détectées"></canvas>
+    <div class="meter" aria-hidden="true"><b id="level"></b></div>
+    <div>
+      <div class="label" style="margin-bottom:6px">Plage de tempo</div>
+      <div class="chips" id="ranges">
+        <button class="chip" data-min="70" data-max="180" data-prior="1" aria-pressed="true">Auto</button>
+        <button class="chip" data-min="60" data-max="120" aria-pressed="false">60–120</button>
+        <button class="chip" data-min="80" data-max="160" aria-pressed="false">80–160</button>
+        <button class="chip" data-min="100" data-max="200" aria-pressed="false">100–200</button>
+        <button class="chip" data-min="120" data-max="240" aria-pressed="false">120–240</button>
+      </div>
+    </div>
+    <div class="tools">
+      <button class="btn" id="half">÷ 2</button>
+      <button class="btn" id="dbl">× 2</button>
+      <button class="btn" id="micReset">Réinitialiser</button>
+    </div>
+    <div class="err" id="micErr" hidden></div>
+    <div style="margin-top:auto"><button class="primary" id="listen">Écouter</button></div>
+    <div class="hint">Analyse sur les 20 dernières secondes. La valeur se stabilise en 5–10 s ; plus tu laisses tourner, plus c'est précis. Si le résultat est à la moitié ou au double du vrai tempo, utilise ÷ 2 / × 2 ou choisis une plage.</div>
+  </section>
+
+  <!-- MODE TAP -->
+  <section class="panel" id="tapPanel" hidden>
+    <div id="pad" role="button" tabindex="0" aria-label="Zone de tap">
+      <strong>Tape</strong>
+      <span class="hint">en rythme, sur chaque temps · ou barre d'espace</span>
+    </div>
+    <div class="stats">
+      <div class="stat"><div class="label">Taps</div><div id="tCount">0</div></div>
+      <div class="stat"><div class="label">Précision</div><div id="tErr">—</div></div>
+      <div class="stat"><div class="label">Intervalle</div><div id="tMs">—</div></div>
+    </div>
+    <button class="btn" id="tapReset">Réinitialiser</button>
+    <div class="hint">Le calcul utilise une régression sur tous tes taps : plus tu tapes longtemps, plus c'est précis. Une pause de plus de 2,5 s recommence la mesure.</div>
+  </section>
+</div>
+
+<script src="bpm-core.js"></script>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var bpmEl = $('bpm'), statusEl = $('status'), readout = $('readout');
+  var dots = document.querySelectorAll('.beats i');
+  var mode = 'mic';
+
+  // ---------- Affichage commun ----------
+  function showBpm(v, decimals) {
+    if (v == null || !isFinite(v)) { bpmEl.innerHTML = '<span class="off">000.0</span>'; return; }
+    var s = v.toFixed(decimals == null ? 1 : decimals), p = s.split('.');
+    bpmEl.textContent = '';
+    bpmEl.appendChild(document.createTextNode(p[0]));
+    if (p[1]) { var d = document.createElement('span'); d.className = 'dec'; d.textContent = '.' + p[1]; bpmEl.appendChild(d); }
+  }
+  function setStatus(t, ok) { statusEl.textContent = t; statusEl.classList.toggle('ok', !!ok); }
+
+  // Pulsation visuelle : un temps toutes les periodMs, aligné sur anchorMs
+  var pulse = { periodMs: 0, anchorMs: 0, lastIdx: null };
+  function setPulse(periodMs, anchorMs) {
+    pulse.periodMs = periodMs; pulse.anchorMs = anchorMs;
+    // recalage sans flash parasite
+    pulse.lastIdx = Math.floor((performance.now() - anchorMs) / periodMs);
+  }
+  function flash(idx) {
+    readout.classList.add('flash');
+    requestAnimationFrame(function () { requestAnimationFrame(function () { readout.classList.remove('flash'); }); });
+    for (var i = 0; i < dots.length; i++) dots[i].classList.toggle('on', i === ((idx % 4) + 4) % 4);
+    setTimeout(function () { for (var i = 0; i < dots.length; i++) dots[i].classList.remove('on'); }, 110);
+  }
+  function tickPulse(now) {
+    if (pulse.periodMs > 0) {
+      var idx = Math.floor((now - pulse.anchorMs) / pulse.periodMs);
+      if (pulse.lastIdx !== null && idx !== pulse.lastIdx && idx >= 0) flash(idx);
+      pulse.lastIdx = idx;
+    }
+  }
+
+  // ---------- Onglets ----------
+  function setMode(m) {
+    mode = m;
+    $('tabMic').setAttribute('aria-selected', m === 'mic');
+    $('tabTap').setAttribute('aria-selected', m === 'tap');
+    $('micPanel').hidden = m !== 'mic';
+    $('tapPanel').hidden = m !== 'tap';
+    $('confWrap').hidden = true;
+    pulse.periodMs = 0;
+    if (m === 'mic') {
+      $('srcLabel').textContent = 'Micro · tempo détecté';
+      if (mic.lastShown) { showBpm(mic.lastShown); } else { showBpm(null); }
+      setStatus(mic.running ? 'Écoute…' : 'Appuie sur « Écouter » et approche le téléphone de la musique.');
+    } else {
+      $('srcLabel').textContent = 'Tap tempo';
+      var r = tapper.result();
+      showBpm(r ? r.bpm : null);
+      setStatus(r ? '' : 'Tape au moins 4 fois sur la zone ci-dessous.');
+    }
+  }
+  $('tabMic').onclick = function () { setMode('mic'); };
+  $('tabTap').onclick = function () { setMode('tap'); };
+
+  // ---------- MICRO ----------
+  var mic = { running: false, ctx: null, stream: null, node: null, src: null, od: null, te: null,
+    timer: null, hist: [], mult: 1, lastShown: null, range: { min: 70, max: 180, prior: true }, wake: null };
+
+  var workletCode =
+    "class Cap extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(2048);this.n=0;}" +
+    "process(inp){var c=inp[0]&&inp[0][0];if(c){for(var i=0;i<c.length;i++){this.b[this.n++]=c[i];" +
+    "if(this.n===this.b.length){this.port.postMessage(this.b.slice(0));this.n=0;}}}return true;}}" +
+    "registerProcessor('cap',Cap);";
+
+  function onSamples(buf) {
+    mic.od.process(buf, function (v) { mic.te.push(v); });
+  }
+
+  async function startMic() {
+    $('micErr').hidden = true;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      showErr(location.protocol !== 'https:' && location.hostname !== 'localhost'
+        ? 'Le micro exige une connexion sécurisée (https://). Ouvre la page via son adresse https.'
+        : 'Ce navigateur ne donne pas accès au micro.');
+      return;
+    }
+    var AC = window.AudioContext || window.webkitAudioContext;
+    mic.ctx = new AC(); // créé pendant le geste utilisateur (exigence iOS)
+    try {
+      mic.stream = await navigator.mediaDevices.getUserMedia({ audio: {
+        echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+    } catch (e) {
+      mic.ctx.close(); mic.ctx = null;
+      showErr(e && e.name === 'NotAllowedError'
+        ? "Accès au micro refusé. Sur iPhone : Réglages › Safari › Microphone › Autoriser, puis recharge la page."
+        : "Impossible d'ouvrir le micro (" + (e && e.name || 'erreur') + ').');
+      return;
+    }
+    if (mic.ctx.state !== 'running') { try { await mic.ctx.resume(); } catch (e) {} }
+    mic.od = new BPMCore.OnsetDetector(mic.ctx.sampleRate);
+    mic.te = new BPMCore.TempoEstimator(mic.od.frameRate, { maxSeconds: 20 });
+    mic.src = mic.ctx.createMediaStreamSource(mic.stream);
+    var ok = false;
+    if (mic.ctx.audioWorklet && window.AudioWorkletNode) {
+      try {
+        var url = URL.createObjectURL(new Blob([workletCode], { type: 'application/javascript' }));
+        await mic.ctx.audioWorklet.addModule(url);
+        mic.node = new AudioWorkletNode(mic.ctx, 'cap');
+        mic.node.port.onmessage = function (e) { onSamples(e.data); };
+        ok = true;
+      } catch (e) { ok = false; }
+    }
+    if (!ok) {
+      mic.node = mic.ctx.createScriptProcessor(2048, 1, 1);
+      mic.node.onaudioprocess = function (e) { onSamples(e.inputBuffer.getChannelData(0)); };
+    }
+    var mute = mic.ctx.createGain(); mute.gain.value = 0;
+    mic.src.connect(mic.node); mic.node.connect(mute); mute.connect(mic.ctx.destination);
+    mic.running = true; mic.hist = []; mic.mult = 1;
+    $('listen').textContent = 'Arrêter'; $('listen').classList.add('stop');
+    setStatus('Écoute… laisse tourner quelques secondes.');
+    mic.timer = setInterval(analyse, 400);
+    try { if (navigator.wakeLock) mic.wake = await navigator.wakeLock.request('screen'); } catch (e) {}
+  }
+
+  function stopMic() {
+    clearInterval(mic.timer);
+    if (mic.stream) mic.stream.getTracks().forEach(function (t) { t.stop(); });
+    if (mic.ctx) mic.ctx.close();
+    if (mic.wake) { try { mic.wake.release(); } catch (e) {} }
+    mic.ctx = mic.stream = mic.node = mic.wake = null;
+    mic.running = false; pulse.periodMs = 0;
+    $('listen').textContent = 'Écouter'; $('listen').classList.remove('stop');
+    $('level').style.width = '0';
+    if (mode === 'mic') setStatus(mic.lastShown ? 'Arrêté · dernière mesure conservée.' : 'Arrêté.');
+  }
+
+  function showErr(t) { var e = $('micErr'); e.textContent = t; e.hidden = false; }
+
+  function median(a) { var s = a.slice().sort(function (x, y) { return x - y; }); var m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
+
+  function analyse() {
+    if (!mic.running || !mic.te) return;
+    var secs = mic.te.seconds();
+    var r = mic.te.estimate({ minBpm: mic.range.min, maxBpm: mic.range.max, prior: mic.range.prior, minSeconds: 3 });
+    if (!r) { if (mode === 'mic') setStatus('Écoute… ' + secs.toFixed(0) + ' s'); return; }
+    var now = performance.now();
+    if (mic.od.level < 0.002) {
+      if (mode === 'mic') setStatus('Signal trop faible : approche le micro de la source.');
+      return;
+    }
+    mic.hist.push(r.bpm); if (mic.hist.length > 7) mic.hist.shift();
+    var med = median(mic.hist);
+    var spread = Math.max.apply(null, mic.hist) - Math.min.apply(null, mic.hist);
+    var shown = med * mic.mult;
+    mic.lastShown = shown;
+    if (mode !== 'mic') return;
+    showBpm(shown);
+    $('confWrap').hidden = false;
+    $('confBar').style.width = Math.round(r.confidence * 100) + '%';
+    var locked = mic.hist.length >= 5 && spread < 0.4 && r.confidence > 0.25;
+    if (locked) setStatus('Verrouillé · ≈ ' + Math.round(shown) + ' BPM · ' + secs.toFixed(0) + ' s analysées', true);
+    else if (r.confidence < 0.15) setStatus('Rythme peu net… ' + secs.toFixed(0) + ' s analysées');
+    else setStatus('Stabilisation… ' + secs.toFixed(0) + ' s analysées');
+    var periodMs = 60000 / shown;
+    setPulse(periodMs, now - r.beatAgoSec * 1000);
+  }
+
+  $('listen').onclick = function () { mic.running ? stopMic() : startMic(); };
+  $('micReset').onclick = function () {
+    if (mic.te) mic.te.reset();
+    mic.hist = []; mic.mult = 1; mic.lastShown = null; pulse.periodMs = 0;
+    showBpm(null); $('confWrap').hidden = true;
+    setStatus(mic.running ? 'Écoute… mesure recommencée.' : 'Appuie sur « Écouter » et approche le téléphone de la musique.');
+  };
+  $('half').onclick = function () { adjust(0.5); };
+  $('dbl').onclick = function () { adjust(2); };
+  function adjust(f) {
+    if (mode !== 'mic' || !mic.lastShown) return;
+    mic.mult *= f; mic.lastShown *= f; showBpm(mic.lastShown);
+    if (pulse.periodMs) pulse.periodMs /= f;
+  }
+  var chips = document.querySelectorAll('#ranges .chip');
+  for (var c = 0; c < chips.length; c++) chips[c].onclick = function () {
+    for (var j = 0; j < chips.length; j++) chips[j].setAttribute('aria-pressed', chips[j] === this);
+    mic.range = { min: +this.dataset.min, max: +this.dataset.max, prior: !!this.dataset.prior };
+    mic.hist = []; mic.mult = 1;
+    analyse();
+  };
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible' && mic.running) {
+      if (mic.ctx && mic.ctx.state !== 'running') mic.ctx.resume();
+      if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (w) { mic.wake = w; }, function () {});
+    }
+  });
+
+  // Courbe d'attaques (8 dernières secondes) avec repères de temps
+  var cv = $('scope'), g = cv.getContext('2d');
+  function draw(now) {
+    var dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+    if (cv.width !== Math.round(W * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, W, H);
+    var cs = getComputedStyle(document.documentElement);
+    if (mic.running && mic.te) {
+      var fr = mic.od.frameRate, n = Math.round(fr * 8), d = mic.te.recent(n), mx = 1e-6;
+      for (var i = 0; i < d.length; i++) if (d[i] > mx) mx = d[i];
+      if (pulse.periodMs > 0) {
+        g.fillStyle = cs.getPropertyValue('--accent').trim(); g.globalAlpha = .35;
+        for (var t = pulse.anchorMs + Math.ceil((now - pulse.anchorMs) / pulse.periodMs) * pulse.periodMs - pulse.periodMs; t > now - 8000; t -= pulse.periodMs) {
+          var xb = W - (now - t) / 8000 * W; g.fillRect(xb - 1, 0, 2, H);
+        }
+        g.globalAlpha = 1;
+      }
+      g.strokeStyle = cs.getPropertyValue('--fg').trim(); g.lineWidth = 1.25; g.beginPath();
+      var off = n - d.length;
+      for (i = 0; i < d.length; i++) {
+        var x = (i + off) / n * W, y = H - 4 - (d[i] / mx) * (H - 10);
+        i ? g.lineTo(x, y) : g.moveTo(x, y);
+      }
+      g.stroke();
+      $('level').style.width = Math.min(100, Math.sqrt(mic.od.level) * 300) + '%';
+    } else {
+      g.fillStyle = cs.getPropertyValue('--muted').trim(); g.font = '500 11px ' + cs.getPropertyValue('--mono');
+      g.textAlign = 'center'; g.fillText('les attaques détectées s’afficheront ici', W / 2, H / 2 + 4);
+    }
+  }
+
+  // ---------- TAP ----------
+  var tapper = new BPMCore.TapTempo({ timeout: 2500 });
+  var pad = $('pad');
+  function doTap(t) {
+    var r = tapper.tap(t);
+    pad.classList.add('hit'); setTimeout(function () { pad.classList.remove('hit'); }, 90);
+    $('tCount').textContent = tapper.taps.length;
+    if (!r) { showBpm(null); setStatus('Continue…'); $('tErr').textContent = '—'; $('tMs').textContent = '—'; pulse.periodMs = 0; return; }
+    showBpm(r.bpm);
+    $('tMs').textContent = r.periodMs.toFixed(0) + ' ms';
+    $('tErr').textContent = r.errBpm == null ? '—' : '± ' + r.errBpm.toFixed(r.errBpm < 1 ? 2 : 1);
+    if (r.count < 4) setStatus('Continue…');
+    else if (r.errBpm != null && r.errBpm < 0.5) setStatus('Stable · ≈ ' + Math.round(r.bpm) + ' BPM', true);
+    else setStatus('Continue pour affiner…');
+    setPulse(r.periodMs, r.lastBeat);
+    flash(r.count - 1);
+  }
+  pad.addEventListener('pointerdown', function (e) {
+    e.preventDefault();
+    // e.timeStamp est l'instant réel du toucher (même horloge que performance.now)
+    doTap(e.timeStamp || performance.now());
+  });
+  document.addEventListener('keydown', function (e) {
+    if (mode === 'tap' && (e.code === 'Space' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); doTap(e.timeStamp || performance.now()); }
+  });
+  $('tapReset').onclick = function () {
+    tapper.reset(); pulse.periodMs = 0; showBpm(null);
+    $('tCount').textContent = '0'; $('tErr').textContent = '—'; $('tMs').textContent = '—';
+    setStatus('Tape au moins 4 fois sur la zone ci-dessous.');
+  };
+
+  // ---------- Boucle ----------
+  function loop(now) { tickPulse(now); if (mode === 'mic') draw(now); requestAnimationFrame(loop); }
+  requestAnimationFrame(loop);
+  window.addEventListener('pagehide', function () { if (mic.running) stopMic(); });
+})();
+</script>
+</body>
+</html>
